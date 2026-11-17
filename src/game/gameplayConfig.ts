@@ -130,6 +130,8 @@ export const GAMEPLAY_CONFIG = {
     flyerFlapDistance: 16,
     walkFrames: 4,
     crowdHalfWidth: 30,
+    hillRadius: 16,
+    bossHillRadius: 24,
   } satisfies Record<EnemyKind, EnemySpec> & {
     collisionRadius: number;
     bossExtraCollisionRadius: number;
@@ -138,6 +140,8 @@ export const GAMEPLAY_CONFIG = {
     flyerFlapDistance: number;
     walkFrames: number;
     crowdHalfWidth: number;
+    hillRadius: number;
+    bossHillRadius: number;
   },
   projectile: {
     playerRadius: 5,

@@ -32,6 +32,7 @@ interface Enemy {
   lane: number;
   nx: number;
   ny: number;
+  hill: Phaser.GameObjects.Ellipse | null;
 }
 
 interface Tower {
@@ -796,6 +797,7 @@ export class DefenseScene extends Phaser.Scene {
     this.enemies.forEach((enemy) => {
       enemy.body.destroy();
       enemy.healthBar.destroy();
+      enemy.hill?.destroy();
     });
     this.towers.forEach((tower) => {
       tower.sprite.destroy();
@@ -916,6 +918,7 @@ export class DefenseScene extends Phaser.Scene {
       if (enemy.segment >= this.route.length - 1) {
         enemy.body.destroy();
         enemy.healthBar.destroy();
+        enemy.hill?.destroy();
         this.enemies.splice(index, 1);
         const breachDamage = enemy.kind === 'boss'
           ? GAMEPLAY_CONFIG.base.bossBreachDamage
@@ -941,6 +944,7 @@ export class DefenseScene extends Phaser.Scene {
         if (this.playerHealth <= 0) this.endGame('Герой повержен');
       }
     }
+    this.resolveCrowd();
   }
 
   private enemyTextureKeys(): string[] {
@@ -1049,6 +1053,34 @@ export class DefenseScene extends Phaser.Scene {
     enemy.ny = sample.ny;
     enemy.segment = sample.done ? this.route.length - 1 : sample.segment;
     enemy.body.setPosition(sample.x + sample.nx * enemy.lane, sample.y + sample.ny * enemy.lane);
+    enemy.hill?.setPosition(enemy.body.x, enemy.body.y + 10);
+  }
+
+  private hillRadius(enemy: Enemy): number {
+    return enemy.kind === 'boss' ? GAMEPLAY_CONFIG.enemy.bossHillRadius : GAMEPLAY_CONFIG.enemy.hillRadius;
+  }
+
+  private resolveCrowd(): void {
+    const marchers = this.enemies.filter((enemy) => enemy.kind !== 'flyer');
+    const limit = GAMEPLAY_CONFIG.enemy.crowdHalfWidth;
+    for (let i = 0; i < marchers.length; i += 1) {
+      for (let j = i + 1; j < marchers.length; j += 1) {
+        const left = marchers[i];
+        const right = marchers[j];
+        if (!left || !right) continue;
+        const dx = right.body.x - left.body.x;
+        const dy = right.body.y - left.body.y;
+        const distance = Math.hypot(dx, dy) || 0.01;
+        const minDistance = this.hillRadius(left) + this.hillRadius(right);
+        if (distance >= minDistance) continue;
+        const overlap = minDistance - distance;
+        const nx = dx / distance;
+        const ny = dy / distance;
+        left.lane = Phaser.Math.Clamp(left.lane - (nx * left.nx + ny * left.ny) * overlap * 0.5, -limit, limit);
+        right.lane = Phaser.Math.Clamp(right.lane + (nx * right.nx + ny * right.ny) * overlap * 0.5, -limit, limit);
+      }
+    }
+    marchers.forEach((enemy) => this.placeMarcher(enemy));
   }
 
   private moveEnemyAlongRoute(enemy: Enemy, seconds: number): number {
@@ -1273,6 +1305,7 @@ export class DefenseScene extends Phaser.Scene {
     const index = this.enemies.indexOf(enemy);
     if (index < 0) return;
     enemy.healthBar.destroy();
+    enemy.hill?.destroy();
     enemy.body.destroy();
     this.enemies.splice(index, 1);
     this.kills += 1;
@@ -1454,9 +1487,14 @@ export class DefenseScene extends Phaser.Scene {
     const body = this.add.image(start.x, start.y, `enemy-${kind}-0`).setDepth(5).setRotation(0);
     if (isBoss) body.setScale(1.05);
     const healthBar = this.add.graphics().setDepth(6);
+    const radius = kind === 'boss' ? GAMEPLAY_CONFIG.enemy.bossHillRadius : GAMEPLAY_CONFIG.enemy.hillRadius;
+    const hill = kind === 'flyer'
+      ? null
+      : this.add.ellipse(start.x, start.y + 10, radius * 2.6, radius * 1.15, 0x10281c, 0.72).setDepth(4);
     const enemy: Enemy = {
       body,
       healthBar,
+      hill,
       kind,
       health: stats.hp * scale,
       maxHealth: stats.hp * scale,
