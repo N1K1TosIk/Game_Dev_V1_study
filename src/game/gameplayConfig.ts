@@ -227,12 +227,12 @@ export const GAMEPLAY_CONFIG = {
     minLeg: 96,
   },
   hud: {
-    topHeight: 40,
+    topHeight: 56,
     bottomReserve: 20,
-    livesBar: { x: 214, y: 14, width: 100, height: 12 },
+    livesBar: { x: 268, y: 30, width: 148, height: 14 },
     slotMenu: { width: 168, rowHeight: 36, pad: 8 },
     towerCard: { width: 176, height: 96 },
-    waveButton: { x: 848, y: 598, width: 156, height: 34 },
+    waveButton: { x: 812, y: 582, width: 210, height: 48 },
   },
   ui: {
     unselectedButtonAlpha: 0.82,

@@ -311,35 +311,36 @@ export class DefenseScene extends Phaser.Scene {
     const lives = GAMEPLAY_CONFIG.hud.livesBar;
     const waveButton = GAMEPLAY_CONFIG.hud.waveButton;
 
-    this.add.rectangle(width / 2, top / 2, width, top, 0x111d21).setDepth(10);
-    this.add.rectangle(width / 2, top, width, 2, 0x405450).setDepth(11);
+    this.add.rectangle(width / 2, top / 2, width, top, 0x1a120e).setDepth(10);
+    this.add.rectangle(width / 2, top, width, 3, 0xc4a574).setDepth(11);
     this.createPortrait(top);
-    this.coinsText = this.add.text(78, 12, 'МОНЕТЫ 110', this.hudStyle(13, '#f3cf79')).setDepth(12);
+    this.coinsText = this.add.text(86, 8, 'ЗОЛОТО 50', this.hudStyle(14, '#f3cf79')).setDepth(12);
+    this.add.text(268, 8, 'ЖИЗНИ', this.hudStyle(10, '#91e0b4')).setDepth(12);
     this.baseLivesBar = this.add.graphics().setDepth(12);
-    this.baseText = this.add.text(lives.x + lives.width + 8, 12, '100', this.hudStyle(13, '#91e0b4')).setDepth(12);
-    this.waveText = this.add.text(390, 12, 'ВОЛНА 00', this.hudStyle(13, '#e5e8d2')).setDepth(12);
-    this.phaseText = this.add.text(490, 13, 'ФАЗА 1', this.hudStyle(11, '#f3cf79')).setDepth(12);
+    this.baseText = this.add.text(lives.x + lives.width + 8, 26, '100', this.hudStyle(13, '#f4fff8')).setDepth(12);
+    this.waveText = this.add.text(500, 16, 'ВОЛНА 00', this.hudStyle(16, '#fff6df')).setDepth(12);
 
-    const shopButton = this.add.rectangle(640, top / 2, 88, 26, 0x3a3420)
-      .setStrokeStyle(1, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(12);
+    const shopButton = this.add.rectangle(700, top / 2, 92, 32, 0x3a2a14)
+      .setStrokeStyle(2, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(12);
     shopButton.on('pointerdown', () => this.toggleShop());
-    this.add.text(640, top / 2, 'ЛАВКА', this.hudStyle(11, '#f3cf79')).setOrigin(0.5).setDepth(13);
+    this.add.text(700, top / 2, 'ЛАВКА', this.hudStyle(12, '#f3cf79')).setOrigin(0.5).setDepth(13);
 
-    const pause = this.add.rectangle(888, top / 2, 78, 26, 0x293b3b)
-      .setStrokeStyle(1, 0x759182).setInteractive({ useHandCursor: true }).setDepth(12);
+    const pause = this.add.rectangle(888, top / 2, 86, 32, 0x2a2118)
+      .setStrokeStyle(2, 0xc4a574).setInteractive({ useHandCursor: true }).setDepth(12);
     pause.on('pointerdown', () => this.togglePause());
-    this.add.text(888, top / 2, 'ПАУЗА', this.hudStyle(10, '#e5efe5')).setOrigin(0.5).setDepth(13);
+    this.add.text(888, top / 2, 'ПАУЗА', this.hudStyle(11, '#f4e7cf')).setOrigin(0.5).setDepth(13);
 
-    this.statusText = this.add.text(16, top + 8, 'Кликни площадку, чтобы выбрать башню.', {
-      fontFamily: 'Trebuchet MS, sans-serif', fontSize: '12px', color: '#c5d6cc',
-      wordWrap: { width: 520 },
+    this.statusText = this.add.text(16, top + 8, 'Кликни площадку и поставь башню.', {
+      fontFamily: 'Trebuchet MS, sans-serif', fontSize: '13px', color: '#f4e7cf',
+      wordWrap: { width: 560 },
     }).setDepth(12);
+    this.phaseText = this.add.text(16, top + 28, 'ФАЗА 1', this.hudStyle(11, '#f3cf79')).setDepth(12);
     this.createShop(width, height);
 
     this.add.rectangle(waveButton.x, waveButton.y, waveButton.width, waveButton.height, 0x8a3d32)
-      .setStrokeStyle(2, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(20)
+      .setStrokeStyle(3, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(20)
       .on('pointerdown', () => this.callNextWaveEarly());
-    this.add.text(waveButton.x, waveButton.y, 'ВОЛНА', this.hudStyle(13, '#fff0d9')).setOrigin(0.5).setDepth(21);
+    this.add.text(waveButton.x, waveButton.y, 'ВЫЗВАТЬ ВОЛНУ', this.hudStyle(14, '#fff0d9')).setOrigin(0.5).setDepth(21);
     this.upcomingText = this.add.text(waveButton.x, waveButton.y - 22, '', {
       fontFamily: 'Trebuchet MS, sans-serif', fontSize: '10px', fontStyle: 'bold', color: '#f8e7b0',
       align: 'center', wordWrap: { width: waveButton.width + 20 },
@@ -348,16 +349,16 @@ export class DefenseScene extends Phaser.Scene {
   }
 
   private createPortrait(top: number): void {
-    const button = this.add.rectangle(30, top / 2, 40, 32, 0x142126)
-      .setStrokeStyle(2, 0x7de0ca)
+    const button = this.add.rectangle(36, top / 2, 48, 40, 0x2a2118)
+      .setStrokeStyle(2, 0xf3cf79)
       .setInteractive({ useHandCursor: true })
       .setDepth(12);
     button.on('pointerdown', () => this.usePulse());
-    this.portrait = this.add.image(30, top / 2, 'hero').setScale(0.5).setDepth(13);
-    this.portraitCooldown = this.add.text(30, top - 1, '', this.hudStyle(8, '#d5fff3')).setOrigin(0.5, 1).setDepth(14);
-    this.portraitHealth = this.add.text(30, top - 2, String(GAMEPLAY_CONFIG.player.maxHealth), this.hudStyle(8, '#ff9f8e'))
-      .setOrigin(0.5, 0)
+    this.portrait = this.add.image(36, top / 2, 'hero').setScale(0.55).setDepth(13);
+    this.portraitHealth = this.add.text(66, top / 2 - 8, String(GAMEPLAY_CONFIG.player.maxHealth), this.hudStyle(11, '#ffb4a2'))
+      .setOrigin(0, 0.5)
       .setDepth(14);
+    this.portraitCooldown = this.add.text(66, top / 2 + 10, 'Q', this.hudStyle(10, '#d5fff3')).setOrigin(0, 0.5).setDepth(14);
   }
 
   private drawBaseLives(): void {
@@ -728,7 +729,7 @@ export class DefenseScene extends Phaser.Scene {
         align: 'center', lineSpacing: 9,
       }).setOrigin(0.5);
     const controls = this.add.text(GAMEPLAY_CONFIG.scene.width / 2, 350,
-      'Кликни площадку — стройка   •   ВОЛНА — следующая волна   •   Портрет — ЭМИ   •   P — пауза', {
+      'Кликни площадку — стройка   •   ВЫЗВАТЬ ВОЛНУ — атака   •   Портрет — ЭМИ   •   Герой стоит у базы', {
         fontFamily: 'Trebuchet MS, sans-serif', fontSize: '12px', color: '#91aaa0',
       }).setOrigin(0.5);
     this.modal.add([overlay, panel, title, pitch, controls]);
@@ -1772,12 +1773,12 @@ export class DefenseScene extends Phaser.Scene {
   private updateHud(): void {
     this.waveText.setText(`ВОЛНА ${String(this.wave).padStart(2, '0')}`);
     this.baseText.setText(String(this.baseHealth));
-    this.coinsText.setText(`МОНЕТЫ ${this.coins}`);
+    this.coinsText.setText(`ЗОЛОТО ${this.coins}`);
     this.phaseText.setText(this.phase === 2 ? 'ФАЗА 2' : 'ФАЗА 1');
     this.upcomingText.setText(this.upcomingLabel());
     this.drawBaseLives();
     this.portraitHealth.setText(String(this.playerHealth));
-    this.portraitCooldown.setText(this.pulseCooldown > 0 ? this.pulseCooldown.toFixed(0) : '');
+    this.portraitCooldown.setText(this.pulseCooldown > 0 ? `Q ${this.pulseCooldown.toFixed(0)}` : 'Q');
     this.portrait.setAlpha(this.mode === 'playing' && this.pulseCooldown <= 0 ? 1 : 0.55);
     this.refreshUpgradeButton();
   }
