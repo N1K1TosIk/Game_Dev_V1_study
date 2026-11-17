@@ -86,11 +86,6 @@ export class DefenseScene extends Phaser.Scene {
   private playerFireCooldown = 0;
   private playerDamageCooldown = 0;
   private pulseCooldown = 0;
-  private patrolTangent: Point = { x: 1, y: 0 };
-  private patrolOrigin: Point = { x: 0, y: 0 };
-  private patrolAlong = 0;
-  private patrolDir: 1 | -1 = 1;
-  private patrolSpan: number = GAMEPLAY_CONFIG.player.patrolSpan;
 
   private enemies: Enemy[] = [];
   private towers: Tower[] = [];
@@ -200,7 +195,7 @@ export class DefenseScene extends Phaser.Scene {
     this.invulnerableTimer = Math.max(0, this.invulnerableTimer - seconds);
 
     this.readCombatKeys();
-    this.patrolHero(seconds);
+    this.holdHero();
     this.updateEnemies(seconds);
     this.updateTowerFire(seconds);
     this.updateProjectiles(seconds);
@@ -786,9 +781,9 @@ export class DefenseScene extends Phaser.Scene {
     this.setShop(false);
     this.charmActive = false;
     this.refreshShopLabels();
-    this.anchorPatrol();
+    this.placeHero();
     this.player.setPosition(this.playerX, this.playerY).setVisible(true).clearTint().setRotation(0).setFlipX(false);
-    this.statusText.setText('Герой патрулирует дорогу. Кликни площадку, чтобы строить.');
+    this.statusText.setText('Герой стоит у базы. Кликни площадку, чтобы строить.');
     this.launchWave();
     this.refreshHud();
   }
@@ -838,60 +833,16 @@ export class DefenseScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.keys.q)) this.usePulse();
   }
 
-  private anchorPatrol(): void {
-    let bestLength = 0;
-    let best: { x: number; y: number; tx: number; ty: number; nx: number; ny: number; length: number } = {
-      x: GAMEPLAY_CONFIG.player.start.x,
-      y: GAMEPLAY_CONFIG.player.start.y,
-      tx: 1,
-      ty: 0,
-      nx: 0,
-      ny: -1,
-      length: GAMEPLAY_CONFIG.player.patrolSpan,
-    };
-    for (let index = 0; index < this.route.length - 1; index += 1) {
-      const start = this.route[index];
-      const end = this.route[index + 1];
-      if (!start || !end) continue;
-      const dx = end.x - start.x;
-      const dy = end.y - start.y;
-      const length = Math.hypot(dx, dy) || 1;
-      if (Math.abs(dx) < Math.abs(dy) || length <= bestLength) continue;
-      bestLength = length;
-      best = {
-        x: (start.x + end.x) / 2,
-        y: (start.y + end.y) / 2,
-        tx: dx / length,
-        ty: dy / length,
-        nx: -dy / length,
-        ny: dx / length,
-        length,
-      };
-    }
-    const offset = GAMEPLAY_CONFIG.player.patrolOffset;
-    this.patrolOrigin = { x: best.x + best.nx * offset, y: best.y + best.ny * offset };
-    this.patrolTangent = { x: best.tx, y: best.ty };
-    this.patrolSpan = Math.min(GAMEPLAY_CONFIG.player.patrolSpan, best.length * 0.7);
-    this.patrolAlong = 0;
-    this.patrolDir = 1;
-    this.playerX = this.patrolOrigin.x;
-    this.playerY = this.patrolOrigin.y;
+  private placeHero(): void {
+    const offset = GAMEPLAY_CONFIG.player.standOffset;
+    this.playerX = this.basePoint.x + offset.x;
+    this.playerY = this.basePoint.y + offset.y;
   }
 
-  private patrolHero(seconds: number): void {
-    this.patrolAlong += this.patrolDir * GAMEPLAY_CONFIG.player.patrolSpeed * seconds;
-    if (this.patrolAlong > this.patrolSpan / 2) {
-      this.patrolAlong = this.patrolSpan / 2;
-      this.patrolDir = -1;
-    } else if (this.patrolAlong < -this.patrolSpan / 2) {
-      this.patrolAlong = -this.patrolSpan / 2;
-      this.patrolDir = 1;
-    }
-    this.playerX = this.patrolOrigin.x + this.patrolTangent.x * this.patrolAlong;
-    this.playerY = this.patrolOrigin.y + this.patrolTangent.y * this.patrolAlong;
+  private holdHero(): void {
     this.player.setPosition(this.playerX, this.playerY).setRotation(0);
-    this.player.setFlipX(this.patrolTangent.x * this.patrolDir < 0);
     const target = this.findClosestEnemy(this.playerX, this.playerY, GAMEPLAY_CONFIG.player.targetRange);
+    if (target) this.player.setFlipX(target.body.x < this.playerX);
     if (target && this.playerFireCooldown <= 0) this.fireHeroShot(target);
     if (this.invulnerableTimer <= 0) this.player.clearTint();
   }
