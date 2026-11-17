@@ -28,6 +28,10 @@ interface Enemy {
   distanceWalked: number;
   animFrame: number;
   pose: 'side' | 'front' | 'back';
+  progress: number;
+  lane: number;
+  nx: number;
+  ny: number;
 }
 
 interface Tower {
@@ -1012,55 +1016,46 @@ export class DefenseScene extends Phaser.Scene {
     return step;
   }
 
-  private routeProgress(enemy: Enemy): number {
-    let progress = 0;
-    for (let index = 0; index < enemy.segment && index < this.route.length - 1; index += 1) {
+  private sampleRoute(distance: number): { x: number; y: number; nx: number; ny: number; segment: number; done: boolean } {
+    let remaining = Math.max(0, distance);
+    for (let index = 0; index < this.route.length - 1; index += 1) {
       const start = this.route[index];
       const end = this.route[index + 1];
       if (!start || !end) continue;
-      progress += Math.hypot(end.x - start.x, end.y - start.y);
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const length = Math.hypot(dx, dy) || 1;
+      if (remaining <= length) {
+        const t = remaining / length;
+        return {
+          x: start.x + dx * t,
+          y: start.y + dy * t,
+          nx: -dy / length,
+          ny: dx / length,
+          segment: index,
+          done: false,
+        };
+      }
+      remaining -= length;
     }
-    const start = this.route[enemy.segment];
-    if (!start) return progress;
-    return progress + Math.hypot(enemy.body.x - start.x, enemy.body.y - start.y);
+    const last = this.route[this.route.length - 1] ?? { x: 0, y: 0 };
+    return { x: last.x, y: last.y, nx: 0, ny: -1, segment: Math.max(0, this.route.length - 1), done: true };
   }
 
-  private marchRoom(enemy: Enemy): number {
-    const progress = this.routeProgress(enemy);
-    const index = this.enemies.indexOf(enemy);
-    let room = Number.POSITIVE_INFINITY;
-    this.enemies.forEach((other, otherIndex) => {
-      if (other === enemy || other.kind === 'flyer') return;
-      const delta = this.routeProgress(other) - progress;
-      const otherIsAhead = delta > 0.5 || (Math.abs(delta) <= 0.5 && otherIndex < index);
-      if (!otherIsAhead) return;
-      room = Math.min(room, Math.max(delta, 0) - GAMEPLAY_CONFIG.enemy.marchGap);
-    });
-    return Math.max(0, room);
+  private placeMarcher(enemy: Enemy): void {
+    enemy.body.setPosition(enemy.body.x, enemy.body.y);
+    const sample = this.sampleRoute(enemy.progress);
+    enemy.nx = sample.nx;
+    enemy.ny = sample.ny;
+    enemy.segment = sample.done ? this.route.length - 1 : sample.segment;
+    enemy.body.setPosition(sample.x + sample.nx * enemy.lane, sample.y + sample.ny * enemy.lane);
   }
 
   private moveEnemyAlongRoute(enemy: Enemy, seconds: number): number {
-    let distanceLeft = Math.min(this.enemyMoveSpeed(enemy) * seconds, this.marchRoom(enemy));
-    let moved = 0;
-    while (distanceLeft > 0 && enemy.segment < this.route.length - 1) {
-      const next = this.route[enemy.segment + 1];
-      if (!next) return moved;
-      const dx = next.x - enemy.body.x;
-      const dy = next.y - enemy.body.y;
-      const distance = Math.hypot(dx, dy) || 1;
-      if (distance <= distanceLeft) {
-        enemy.body.setPosition(next.x, next.y);
-        distanceLeft -= distance;
-        moved += distance;
-        enemy.segment += 1;
-      } else {
-        enemy.body.x += (dx / distance) * distanceLeft;
-        enemy.body.y += (dy / distance) * distanceLeft;
-        moved += distanceLeft;
-        distanceLeft = 0;
-      }
-    }
-    return moved;
+    const step = this.enemyMoveSpeed(enemy) * seconds;
+    enemy.progress += step;
+    this.placeMarcher(enemy);
+    return step;
   }
 
   private updateTowerFire(seconds: number): void {
@@ -1474,6 +1469,10 @@ export class DefenseScene extends Phaser.Scene {
       distanceWalked: 0,
       animFrame: 0,
       pose: 'side',
+      progress: 0,
+      lane: kind === 'flyer' ? 0 : (Math.random() * 2 - 1) * GAMEPLAY_CONFIG.enemy.crowdHalfWidth,
+      nx: 0,
+      ny: -1,
     };
     this.enemies.push(enemy);
     this.syncEnemyHealthBar(enemy);
