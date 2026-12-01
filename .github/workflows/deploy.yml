@@ -34,6 +34,8 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Typecheck and build
+        env:
+          VITE_YANDEX_METRIKA_ID: '114793199'
         run: npm run build
 
       - name: Setup Pages

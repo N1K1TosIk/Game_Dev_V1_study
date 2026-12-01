@@ -4,6 +4,10 @@ import {
   type RouteRules,
 } from './generateRoute';
 import {
+  createAttemptId,
+  recordGameMetric,
+} from './gameMetrics';
+import {
   GAMEPLAY_CONFIG,
   type EnemyKind,
   type EnemySpec,
@@ -129,6 +133,8 @@ export class DefenseScene extends Phaser.Scene {
   private kills = 0;
   private spawnCooldown = 0;
   private waveDelay = 0;
+  private waveCompleted = false;
+  private attemptId = '';
   private invulnerableTimer = 0;
   private phase: 1 | 2 = 1;
   private phaseAnnouncementRemaining = 0;
@@ -764,9 +770,20 @@ export class DefenseScene extends Phaser.Scene {
     parent.add([button, text]);
   }
 
+  private metricContext() {
+    return {
+      attemptId: this.attemptId,
+      phase: this.phase,
+      wave: this.wave,
+    };
+  }
+
   private startGame(): void {
+    const isRetry = this.mode === 'gameover';
+    const previousAttemptId = this.attemptId;
     this.modal?.destroy(true);
     this.modal = null;
+    this.attemptId = createAttemptId();
     this.clearRun();
     this.rollMap();
     this.mode = 'playing';
@@ -780,6 +797,12 @@ export class DefenseScene extends Phaser.Scene {
     this.pulseCooldown = 0;
     this.phase = 1;
     this.phaseAnnouncementRemaining = 0;
+    recordGameMetric('session_started', this.metricContext(), { is_retry: isRetry });
+    if (isRetry) {
+      recordGameMetric('retry_started', this.metricContext(), {
+        previous_attempt_id: previousAttemptId,
+      });
+    }
     this.selectedTowerKind = 'cannon';
     this.selectedTower = null;
     this.closeSlotMenu();
@@ -1320,12 +1343,20 @@ export class DefenseScene extends Phaser.Scene {
   private launchWave(): void {
     this.wave += 1;
     this.waveDelay = 0;
+    this.waveCompleted = false;
     this.spawnQueue = [];
     this.enqueueWave(this.wave);
     this.spawnCooldown = GAMEPLAY_CONFIG.wave.initialSpawnDelay;
+    recordGameMetric('wave_started', this.metricContext(), {});
     this.statusText.setText(this.wave % GAMEPLAY_CONFIG.wave.bossEvery === 0
       ? `ВОЛНА ${this.wave}: БОСС В КОЛОННЕ`
       : `НАСТУПАЕТ ВОЛНА ${this.wave}`);
+  }
+
+  private completeCurrentWave(): void {
+    if (this.waveCompleted) return;
+    this.waveCompleted = true;
+    recordGameMetric('wave_completed', this.metricContext(), {});
   }
 
   private updateWave(seconds: number): void {
@@ -1339,6 +1370,7 @@ export class DefenseScene extends Phaser.Scene {
       return;
     }
     if (this.enemies.length > 0) return;
+    this.completeCurrentWave();
     if (this.phase === 1 && this.wave === GAMEPLAY_CONFIG.phaseTwo.startsAfterWave) {
       this.beginPhaseTwoTransition();
       return;
@@ -1350,6 +1382,7 @@ export class DefenseScene extends Phaser.Scene {
 
   private beginPhaseTwoTransition(): void {
     this.phase = 2;
+    recordGameMetric('phase_entered', this.metricContext(), { from_wave: this.wave });
     this.enemies.forEach((enemy) => {
       enemy.speed *= GAMEPLAY_CONFIG.phaseTwo.enemySpeedMultiplier;
     });
@@ -1415,6 +1448,7 @@ export class DefenseScene extends Phaser.Scene {
         this.statusText.setText('СНАЧАЛА ЗАКОНЧИ ВОЛНУ — ДАЛЬШЕ ФАЗА 2');
         return;
       }
+      this.completeCurrentWave();
       this.beginPhaseTwoTransition();
       this.rememberHandWaved();
       return;
@@ -1543,6 +1577,10 @@ export class DefenseScene extends Phaser.Scene {
     this.selectedTowerKind = kind;
     this.rememberHandBuilt();
     const tower = this.placeTower(slot, kind, spec.cost);
+    recordGameMetric('tower_built', this.metricContext(), {
+      tower_kind: kind,
+      cost: spec.cost,
+    });
     this.closeSlotMenu();
     this.statusText.setText(`${spec.name.toUpperCase()} УСТАНОВЛЕНА · УР. 1`);
     this.openTowerCard(tower);
@@ -1611,6 +1649,11 @@ export class DefenseScene extends Phaser.Scene {
     this.coins -= cost;
     tower.invested += cost;
     tower.level += 1;
+    recordGameMetric('tower_upgraded', this.metricContext(), {
+      tower_kind: tower.kind,
+      target_level: tower.level,
+      cost,
+    });
     const spec = GAMEPLAY_CONFIG.tower[tower.kind];
     const scale = 1 + (tower.level - 1) * 0.08;
     tower.sprite.setScale(scale);
@@ -1724,6 +1767,12 @@ export class DefenseScene extends Phaser.Scene {
 
   private endGame(reason: string): void {
     if (this.mode === 'gameover') return;
+    recordGameMetric('game_ended', this.metricContext(), {
+      reason,
+      kills: this.kills,
+      base_health: this.baseHealth,
+      player_health: this.playerHealth,
+    });
     this.setShop(false);
     this.closeSlotMenu();
     this.closeTowerCard();
