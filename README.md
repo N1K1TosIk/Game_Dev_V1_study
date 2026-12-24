@@ -48,7 +48,7 @@ npm run build
 | Какие улучшения выбирают чаще всего? | `tower_upgraded`: `attempt_id`, `phase`, `wave`, `tower_kind`, `target_level`, `cost` | Сравни достижения цели по параметрам `tower_kind` и `target_level`. |
 | Начинают ли игроки новую попытку после поражения? | `retry_started`: `attempt_id`, `phase`, `wave`, `previous_attempt_id` | Доля повторных стартов: достижения `retry_started` / достижения `game_ended`. |
 
-Также отправляются цели `wave_started`, `wave_completed` и `tower_built` с параметрами волны и типа башни — они помогут анализировать игровой путь.
+Также отправляются `wave_started`, `wave_completed` и `tower_built`. События волн содержат номер соответствующей волны. У `wave_started` есть параметр `early`, если волну вызвали поверх активной.
 
 Счётчик загружается без Вебвизора; игровые события не содержат имени или контактных данных игрока. В консоли браузера для локальной проверки доступны `window.lastLineMetrics.events()`, `window.lastLineMetrics.summary()` и `window.lastLineMetrics.clear()`.
 

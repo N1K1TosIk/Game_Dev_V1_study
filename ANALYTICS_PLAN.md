@@ -11,9 +11,9 @@
 | Где заканчиваются попытки? | `game_ended` с `reason`, `kills`, `base_health`, `player_health`. |
 | Какие башни строят и улучшают? | `tower_built` с `tower_kind` и `cost`. `tower_upgraded` с `tower_kind`, `target_level` и `cost`. |
 | Переигрывают ли после поражения? | `retry_started` с `previous_attempt_id`. |
-| Как проходят волны? | `wave_started` при обычном запуске и `wave_completed` при завершении. |
+| Как проходят волны? | `wave_started` при постановке волны в очередь, с параметром `early` для досрочного вызова при активной волне. `wave_completed` записывается отдельно для каждой волны после выхода последнего врага из боя. |
 
-Типичный порядок при автоматическом запуске волн: `session_started` → `wave_started` (1) → `wave_completed` (1) → `wave_started` (2) → `wave_completed` (2) → `phase_entered` → `wave_started` (3) → `game_ended` при поражении. При повторе игра отправляет новый `session_started` с `is_retry=true`, затем `retry_started` и запуск первой волны. Если вызвать волну заранее при активных врагах, игра добавляет её в очередь без отдельного `wave_started`. Для воронки используются цели начала сессии, постройки и входа в фазу 2.
+Типичный порядок при автоматическом запуске волн: `session_started` → `wave_started` (1) → `wave_completed` (1) → `wave_started` (2) → `wave_completed` (2) → `phase_entered` → `wave_started` (3) → `game_ended` при поражении. При повторе игра отправляет новый `session_started` с `is_retry=true`, затем `retry_started` и запуск первой волны. При досрочном вызове сначала придёт `wave_started` для новой волны. Завершение каждой волны записывается со своим номером, даже если на поле остались враги другой волны. Для воронки используются цели начала сессии, постройки и входа в фазу 2.
 
 ## Техническая проверка
 

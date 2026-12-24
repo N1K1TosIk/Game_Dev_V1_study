@@ -18,10 +18,14 @@ import {
 
 type Mode = 'menu' | 'playing' | 'phase-transition' | 'paused' | 'gameover';
 
-interface Enemy {
+interface EnemySpawn {
+  kind: EnemyKind;
+  wave: number;
+}
+
+interface Enemy extends EnemySpawn {
   body: Phaser.GameObjects.Image;
   healthBar: Phaser.GameObjects.Graphics;
-  kind: EnemyKind;
   health: number;
   maxHealth: number;
   speed: number;
@@ -105,7 +109,8 @@ export class DefenseScene extends Phaser.Scene {
   private baseSprite!: Phaser.GameObjects.Image;
   private baseLabel!: Phaser.GameObjects.Text;
   private projectiles: Projectile[] = [];
-  private spawnQueue: EnemyKind[] = [];
+  private spawnQueue: EnemySpawn[] = [];
+  private remainingByWave = new Map<number, number>();
   private selectedTower: Tower | null = null;
   private selectedTowerKind: TowerKind = 'cannon';
   private slotMenu: Phaser.GameObjects.Container | null = null;
@@ -133,7 +138,6 @@ export class DefenseScene extends Phaser.Scene {
   private kills = 0;
   private spawnCooldown = 0;
   private waveDelay = 0;
-  private waveCompleted = false;
   private attemptId = '';
   private invulnerableTimer = 0;
   private phase: 1 | 2 = 1;
@@ -198,6 +202,9 @@ export class DefenseScene extends Phaser.Scene {
       return;
     }
 
+    this.readCombatKeys();
+    if (this.mode !== 'playing') return;
+
     const seconds = Math.min(delta / 1000, GAMEPLAY_CONFIG.scene.deltaLimitSeconds);
     this.updateHand(seconds);
     this.playerFireCooldown = Math.max(0, this.playerFireCooldown - seconds);
@@ -205,7 +212,6 @@ export class DefenseScene extends Phaser.Scene {
     this.pulseCooldown = Math.max(0, this.pulseCooldown - seconds);
     this.invulnerableTimer = Math.max(0, this.invulnerableTimer - seconds);
 
-    this.readCombatKeys();
     this.holdHero();
     this.updateEnemies(seconds);
     if (this.mode !== 'playing') {
@@ -223,10 +229,6 @@ export class DefenseScene extends Phaser.Scene {
     const width = GAMEPLAY_CONFIG.scene.width;
     const height = GAMEPLAY_CONFIG.scene.height;
     this.add.tileSprite(width / 2, height / 2, width, height, 'tile-grass').setDepth(0);
-
-    this.add.text(22, GAMEPLAY_CONFIG.hud.topHeight + 14, 'МАРШРУТ ВРАГА', {
-      fontFamily: 'Trebuchet MS, sans-serif', fontSize: '10px', fontStyle: 'bold', color: '#d5e7c8',
-    }).setDepth(2);
 
     this.baseSprite = this.add.image(this.basePoint.x, this.basePoint.y, 'base').setDepth(4);
     this.baseLabel = this.add.text(this.basePoint.x, this.basePoint.y + GAMEPLAY_CONFIG.routeGen.baseLabelOffset, 'БАЗА', {
@@ -328,7 +330,8 @@ export class DefenseScene extends Phaser.Scene {
     this.add.text(268, 8, 'ЖИЗНИ', this.hudStyle(10, '#91e0b4')).setDepth(12);
     this.baseLivesBar = this.add.graphics().setDepth(12);
     this.baseText = this.add.text(lives.x + lives.width + 8, 26, '100', this.hudStyle(13, '#f4fff8')).setDepth(12);
-    this.waveText = this.add.text(500, 16, 'ВОЛНА 00', this.hudStyle(16, '#fff6df')).setDepth(12);
+    this.waveText = this.add.text(500, 8, 'ВОЛНА 00', this.hudStyle(16, '#fff6df')).setDepth(12);
+    this.phaseText = this.add.text(500, 32, 'ФАЗА 1', this.hudStyle(11, '#f3cf79')).setDepth(12);
 
     const shopButton = this.add.rectangle(700, top / 2, 92, 32, 0x3a2a14)
       .setStrokeStyle(2, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(12);
@@ -342,16 +345,17 @@ export class DefenseScene extends Phaser.Scene {
 
     this.statusText = this.add.text(16, top + 8, 'Кликни площадку и поставь башню.', {
       fontFamily: 'Trebuchet MS, sans-serif', fontSize: '13px', color: '#f4e7cf',
+      backgroundColor: '#1a120e',
+      padding: { x: 6, y: 3 },
       wordWrap: { width: 560 },
     }).setDepth(12);
-    this.phaseText = this.add.text(16, top + 28, 'ФАЗА 1', this.hudStyle(11, '#f3cf79')).setDepth(12);
     this.createShop(width, height);
 
     this.add.rectangle(waveButton.x, waveButton.y, waveButton.width, waveButton.height, 0x8a3d32)
       .setStrokeStyle(3, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(20)
       .on('pointerdown', () => this.callNextWaveEarly());
     this.add.text(waveButton.x, waveButton.y, 'ВЫЗВАТЬ ВОЛНУ', this.hudStyle(14, '#fff0d9')).setOrigin(0.5).setDepth(21);
-    this.upcomingText = this.add.text(waveButton.x, waveButton.y - 22, '', {
+    this.upcomingText = this.add.text(waveButton.x, waveButton.y - waveButton.height / 2 - 5, '', {
       fontFamily: 'Trebuchet MS, sans-serif', fontSize: '10px', fontStyle: 'bold', color: '#f8e7b0',
       align: 'center', wordWrap: { width: waveButton.width + 20 },
     }).setOrigin(0.5, 1).setDepth(21);
@@ -721,7 +725,7 @@ export class DefenseScene extends Phaser.Scene {
       GAMEPLAY_CONFIG.scene.height,
       0x071015,
       0.86,
-    );
+    ).setInteractive();
     const panel = this.add.rectangle(
       GAMEPLAY_CONFIG.scene.width / 2,
       GAMEPLAY_CONFIG.scene.height / 2,
@@ -774,11 +778,11 @@ export class DefenseScene extends Phaser.Scene {
     parent.add([button, text]);
   }
 
-  private metricContext() {
+  private metricContext(wave = this.wave) {
     return {
       attemptId: this.attemptId,
       phase: this.phase,
-      wave: this.wave,
+      wave,
     };
   }
 
@@ -799,6 +803,7 @@ export class DefenseScene extends Phaser.Scene {
     this.playerFireCooldown = 0;
     this.playerDamageCooldown = 0;
     this.pulseCooldown = 0;
+    this.invulnerableTimer = 0;
     this.phase = 1;
     this.phaseAnnouncementRemaining = 0;
     recordGameMetric('session_started', this.metricContext(), { is_retry: isRetry });
@@ -838,6 +843,7 @@ export class DefenseScene extends Phaser.Scene {
     this.towers = [];
     this.projectiles = [];
     this.spawnQueue = [];
+    this.remainingByWave.clear();
     this.selectedTower = null;
     this.slots.forEach((slot) => {
       slot.tower = null;
@@ -913,14 +919,14 @@ export class DefenseScene extends Phaser.Scene {
   }
 
   private usePulse(): void {
-    if (this.pulseCooldown > 0) return;
+    if (this.mode !== 'playing' || this.pulseCooldown > 0) return;
     this.pulseCooldown = GAMEPLAY_CONFIG.pulse.cooldown;
     [...this.enemies].forEach((enemy) => {
       const distance = Phaser.Math.Distance.Between(this.playerX, this.playerY, enemy.body.x, enemy.body.y);
       if (distance <= GAMEPLAY_CONFIG.pulse.radius) this.damageEnemy(enemy, GAMEPLAY_CONFIG.pulse.damage);
     });
     this.pulseEffect?.destroy();
-    this.pulseEffect = this.add.circle(
+    const effect = this.add.circle(
       this.playerX,
       this.playerY,
       GAMEPLAY_CONFIG.pulse.radius,
@@ -928,8 +934,10 @@ export class DefenseScene extends Phaser.Scene {
       0.1,
     )
       .setStrokeStyle(3, 0x86ffe0, 0.9).setDepth(6);
+    this.pulseEffect = effect;
     this.time.delayedCall(GAMEPLAY_CONFIG.pulse.effectDurationMs, () => {
-      this.pulseEffect?.destroy();
+      if (this.pulseEffect !== effect) return;
+      effect.destroy();
       this.pulseEffect = null;
     });
   }
@@ -944,10 +952,7 @@ export class DefenseScene extends Phaser.Scene {
       this.faceEnemy(enemy);
       this.syncEnemyHealthBar(enemy);
       if (enemy.segment >= this.route.length - 1) {
-        enemy.body.destroy();
-        enemy.healthBar.destroy();
-        enemy.hill?.destroy();
-        this.enemies.splice(index, 1);
+        this.removeEnemy(enemy, index);
         const breachDamage = enemy.kind === 'boss'
           ? GAMEPLAY_CONFIG.base.bossBreachDamage
           : enemy.kind === 'brute'
@@ -959,6 +964,7 @@ export class DefenseScene extends Phaser.Scene {
           this.endGame('База разрушена');
           return;
         }
+        this.resolveWaveEnemy(enemy.wave);
         continue;
       }
 
@@ -1276,7 +1282,7 @@ export class DefenseScene extends Phaser.Scene {
       projectile.lifetime -= seconds;
       let removeProjectile = false;
       for (const enemy of [...this.enemies]) {
-        if (projectile.hit.has(enemy)) continue;
+        if (!enemy.body.active || projectile.hit.has(enemy)) continue;
         const distance = Phaser.Math.Distance.Between(projectile.body.x, projectile.body.y, enemy.body.x, enemy.body.y);
         const collisionRadius = GAMEPLAY_CONFIG.enemy.collisionRadius
           + (enemy.kind === 'boss'
@@ -1284,11 +1290,12 @@ export class DefenseScene extends Phaser.Scene {
             : GAMEPLAY_CONFIG.enemy.regularExtraCollisionRadius);
         if (distance <= collisionRadius) {
           projectile.hit.add(enemy);
+          const { x: impactX, y: impactY } = enemy.body;
           this.damageEnemy(enemy, projectile.damage);
           if (projectile.splashRadius > 0) {
             [...this.enemies].forEach((nearbyEnemy) => {
               if (nearbyEnemy === enemy) return;
-              const splashDistance = Phaser.Math.Distance.Between(enemy.body.x, enemy.body.y, nearbyEnemy.body.x, nearbyEnemy.body.y);
+              const splashDistance = Phaser.Math.Distance.Between(impactX, impactY, nearbyEnemy.body.x, nearbyEnemy.body.y);
               if (splashDistance <= projectile.splashRadius) {
                 this.damageEnemy(nearbyEnemy, projectile.damage * GAMEPLAY_CONFIG.projectile.splashDamageMultiplier);
               }
@@ -1338,49 +1345,58 @@ export class DefenseScene extends Phaser.Scene {
     }
     const index = this.enemies.indexOf(enemy);
     if (index < 0) return;
-    enemy.healthBar.destroy();
-    enemy.hill?.destroy();
-    enemy.body.destroy();
-    this.enemies.splice(index, 1);
+    this.removeEnemy(enemy, index);
     this.kills += 1;
     this.coins += enemy.bounty;
     if (enemy.kind === 'boss') {
       this.coins += GAMEPLAY_CONFIG.economy.bossKillBonus;
-      this.statusText.setText('БОСС УНИЧТОЖЕН! +40 МОНЕТ');
+      this.statusText.setText(`БОСС УНИЧТОЖЕН! +${GAMEPLAY_CONFIG.economy.bossKillBonus} МОНЕТ`);
     }
+    this.resolveWaveEnemy(enemy.wave);
   }
 
-  private launchWave(): void {
+  private removeEnemy(enemy: Enemy, index: number): void {
+    enemy.healthBar.destroy();
+    enemy.hill?.destroy();
+    enemy.body.destroy();
+    this.enemies.splice(index, 1);
+  }
+
+  private resolveWaveEnemy(wave: number): void {
+    const remaining = this.remainingByWave.get(wave);
+    if (remaining === undefined) return;
+    if (remaining > 1) {
+      this.remainingByWave.set(wave, remaining - 1);
+      return;
+    }
+    this.remainingByWave.delete(wave);
+    recordGameMetric('wave_completed', this.metricContext(wave), {});
+  }
+
+  private launchWave(early = false): void {
     this.wave += 1;
     this.waveDelay = 0;
-    this.waveCompleted = false;
-    this.spawnQueue = [];
     this.enqueueWave(this.wave);
-    this.spawnCooldown = GAMEPLAY_CONFIG.wave.initialSpawnDelay;
-    recordGameMetric('wave_started', this.metricContext(), {});
+    if (!early) this.spawnCooldown = GAMEPLAY_CONFIG.wave.initialSpawnDelay;
+    recordGameMetric('wave_started', this.metricContext(), { early });
     this.statusText.setText(this.wave % GAMEPLAY_CONFIG.wave.bossEvery === 0
       ? `ВОЛНА ${this.wave}: БОСС В КОЛОННЕ`
-      : `НАСТУПАЕТ ВОЛНА ${this.wave}`);
-  }
-
-  private completeCurrentWave(): void {
-    if (this.waveCompleted) return;
-    this.waveCompleted = true;
-    recordGameMetric('wave_completed', this.metricContext(), {});
+      : early ? `ВОЛНА ${this.wave} ВЫЗВАНА РАНЬШЕ` : `НАСТУПАЕТ ВОЛНА ${this.wave}`);
   }
 
   private updateWave(seconds: number): void {
     if (this.spawnQueue.length > 0) {
       this.spawnCooldown -= seconds;
       if (this.spawnCooldown <= 0) {
-        const kind = this.spawnQueue.shift();
-        if (kind) this.spawnEnemy(kind);
-        this.spawnCooldown = this.enemySpawnInterval();
+        const spawn = this.spawnQueue.shift();
+        if (spawn) {
+          this.spawnEnemy(spawn);
+          this.spawnCooldown = this.enemySpawnInterval(spawn.wave);
+        }
       }
       return;
     }
     if (this.enemies.length > 0) return;
-    this.completeCurrentWave();
     if (this.phase === 1 && this.wave === GAMEPLAY_CONFIG.phaseTwo.startsAfterWave) {
       this.beginPhaseTwoTransition();
       return;
@@ -1393,9 +1409,9 @@ export class DefenseScene extends Phaser.Scene {
   private beginPhaseTwoTransition(): void {
     this.phase = 2;
     recordGameMetric('phase_entered', this.metricContext(), { from_wave: this.wave });
-    this.enemies.forEach((enemy) => {
-      enemy.speed *= GAMEPLAY_CONFIG.phaseTwo.enemySpeedMultiplier;
-    });
+    this.setShop(false);
+    this.closeSlotMenu();
+    this.closeTowerCard();
     this.spawnCooldown = 0;
     this.waveDelay = 0;
     this.mode = 'phase-transition';
@@ -1429,10 +1445,10 @@ export class DefenseScene extends Phaser.Scene {
     this.launchWave();
   }
 
-  private enemySpawnInterval(): number {
+  private enemySpawnInterval(wave: number): number {
     const phaseMultiplier = this.phase === 2 ? GAMEPLAY_CONFIG.phaseTwo.spawnIntervalMultiplier : 1;
     const baseInterval = GAMEPLAY_CONFIG.wave.baseSpawnInterval
-      - this.wave * GAMEPLAY_CONFIG.wave.spawnIntervalReductionPerWave;
+      - wave * GAMEPLAY_CONFIG.wave.spawnIntervalReductionPerWave;
     return Math.max(GAMEPLAY_CONFIG.wave.minimumSpawnInterval, baseInterval * phaseMultiplier);
   }
 
@@ -1445,8 +1461,9 @@ export class DefenseScene extends Phaser.Scene {
 
   private enqueueWave(wave: number): void {
     const count = this.waveEnemyCount(wave);
+    this.remainingByWave.set(wave, count);
     for (let index = 0; index < count; index += 1) {
-      this.spawnQueue.push(this.enemyKindForSpawn(index, count, wave));
+      this.spawnQueue.push({ kind: this.enemyKindForSpawn(index, count, wave), wave });
     }
   }
 
@@ -1458,18 +1475,11 @@ export class DefenseScene extends Phaser.Scene {
         this.statusText.setText('СНАЧАЛА ЗАКОНЧИ ВОЛНУ — ДАЛЬШЕ ФАЗА 2');
         return;
       }
-      this.completeCurrentWave();
       this.beginPhaseTwoTransition();
       this.rememberHandWaved();
       return;
     }
-    if (fieldClear) {
-      this.launchWave();
-    } else {
-      this.wave += 1;
-      this.enqueueWave(this.wave);
-      this.statusText.setText(`ВОЛНА ${this.wave} ВЫЗВАНА РАНЬШЕ`);
-    }
+    this.launchWave(!fieldClear);
     this.rememberHandWaved();
     this.refreshHud();
   }
@@ -1521,13 +1531,13 @@ export class DefenseScene extends Phaser.Scene {
     };
   }
 
-  private spawnEnemy(kind: EnemyKind): void {
+  private spawnEnemy({ kind, wave }: EnemySpawn): void {
     const isBoss = kind === 'boss';
     const enemySpec = GAMEPLAY_CONFIG.enemy[kind];
     const stats = kind === 'boss'
-      ? { ...enemySpec, hp: GAMEPLAY_CONFIG.wave.bossBaseHealth + this.wave * GAMEPLAY_CONFIG.wave.bossHealthPerWave }
+      ? { ...enemySpec, hp: GAMEPLAY_CONFIG.wave.bossBaseHealth + wave * GAMEPLAY_CONFIG.wave.bossHealthPerWave }
       : enemySpec;
-    const scale = 1 + this.wave * GAMEPLAY_CONFIG.wave.healthScalePerWave;
+    const scale = 1 + wave * GAMEPLAY_CONFIG.wave.healthScalePerWave;
     const start = kind === 'flyer' ? this.flyingSpawnPoint() : this.route[0];
     const body = this.add.image(start.x, start.y, `enemy-${kind}-0`).setDepth(5).setRotation(0);
     if (isBoss) body.setScale(1.05);
@@ -1541,9 +1551,10 @@ export class DefenseScene extends Phaser.Scene {
       healthBar,
       hill,
       kind,
+      wave,
       health: stats.hp * scale,
       maxHealth: stats.hp * scale,
-      speed: stats.speed * (1 + this.wave * GAMEPLAY_CONFIG.wave.speedScalePerWave)
+      speed: stats.speed * (1 + wave * GAMEPLAY_CONFIG.wave.speedScalePerWave)
         * (this.phase === 2 ? GAMEPLAY_CONFIG.phaseTwo.enemySpeedMultiplier : 1),
       bounty: stats.bounty,
       segment: 0,
@@ -1739,7 +1750,7 @@ export class DefenseScene extends Phaser.Scene {
         GAMEPLAY_CONFIG.scene.height,
         0x071015,
         0.8,
-      );
+      ).setInteractive();
       const panel = this.add.rectangle(
         GAMEPLAY_CONFIG.scene.width / 2,
         GAMEPLAY_CONFIG.scene.height / 2,
@@ -1798,7 +1809,7 @@ export class DefenseScene extends Phaser.Scene {
       GAMEPLAY_CONFIG.scene.height,
       0x071015,
       0.86,
-    );
+    ).setInteractive();
     const panel = this.add.rectangle(
       GAMEPLAY_CONFIG.scene.width / 2,
       GAMEPLAY_CONFIG.scene.height / 2,
