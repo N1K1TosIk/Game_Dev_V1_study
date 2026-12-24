@@ -18,6 +18,16 @@ import {
 
 type Mode = 'menu' | 'playing' | 'phase-transition' | 'paused' | 'gameover';
 
+const HUD_COLORS = {
+  brass: 0xb89a61,
+  trim: 0x685536,
+  wood: 0x372a20,
+  slate: 0x232d28,
+  ink: 0x141c19,
+  lightText: '#f5e7cd',
+  goldText: '#f5cf79',
+};
+
 interface EnemySpawn {
   kind: EnemyKind;
   wave: number;
@@ -82,6 +92,14 @@ interface Projectile {
 }
 
 interface Keys {
+  left: Phaser.Input.Keyboard.Key;
+  right: Phaser.Input.Keyboard.Key;
+  up: Phaser.Input.Keyboard.Key;
+  down: Phaser.Input.Keyboard.Key;
+  a: Phaser.Input.Keyboard.Key;
+  d: Phaser.Input.Keyboard.Key;
+  w: Phaser.Input.Keyboard.Key;
+  s: Phaser.Input.Keyboard.Key;
   q: Phaser.Input.Keyboard.Key;
   p: Phaser.Input.Keyboard.Key;
   escape: Phaser.Input.Keyboard.Key;
@@ -93,6 +111,11 @@ export class DefenseScene extends Phaser.Scene {
   private mode: Mode = 'menu';
   private keys!: Keys;
   private player!: Phaser.GameObjects.Image;
+  private heroShadow!: Phaser.GameObjects.Ellipse;
+  private heroHealthBar!: Phaser.GameObjects.Graphics;
+  private moveMarker!: Phaser.GameObjects.Container;
+  private moveTarget: Point | null = null;
+  private walkDistance = 0;
   private playerHealth: number = GAMEPLAY_CONFIG.player.maxHealth;
   private playerX: number = GAMEPLAY_CONFIG.player.start.x;
   private playerY: number = GAMEPLAY_CONFIG.player.start.y;
@@ -192,12 +215,14 @@ export class DefenseScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     if (this.mode === 'phase-transition') {
       this.hand.setVisible(false);
+      this.moveMarker.setVisible(false);
       this.updatePhaseTransition(delta);
       return;
     }
 
     if (this.mode !== 'playing') {
       this.hand.setVisible(false);
+      this.moveMarker.setVisible(false);
       this.updatePausedKeys();
       return;
     }
@@ -212,7 +237,8 @@ export class DefenseScene extends Phaser.Scene {
     this.pulseCooldown = Math.max(0, this.pulseCooldown - seconds);
     this.invulnerableTimer = Math.max(0, this.invulnerableTimer - seconds);
 
-    this.holdHero();
+    this.moveHero(seconds);
+    this.updateHeroCombat();
     this.updateEnemies(seconds);
     if (this.mode !== 'playing') {
       this.updateHud();
@@ -317,62 +343,84 @@ export class DefenseScene extends Phaser.Scene {
   }
 
   private createHud(): void {
-    const width = GAMEPLAY_CONFIG.scene.width;
-    const height = GAMEPLAY_CONFIG.scene.height;
-    const top = GAMEPLAY_CONFIG.hud.topHeight;
-    const lives = GAMEPLAY_CONFIG.hud.livesBar;
-    const waveButton = GAMEPLAY_CONFIG.hud.waveButton;
+    const { width, height } = GAMEPLAY_CONFIG.scene;
+    const { topHeight: top, livesBar, waveButton } = GAMEPLAY_CONFIG.hud;
 
-    this.add.rectangle(width / 2, top / 2, width, top, 0x1a120e).setDepth(10);
-    this.add.rectangle(width / 2, top, width, 3, 0xc4a574).setDepth(11);
+    this.add.rectangle(width / 2, top / 2, width, top, HUD_COLORS.ink).setDepth(10);
+    this.add.rectangle(width / 2, top, width, 2, HUD_COLORS.brass).setDepth(11);
     this.createPortrait(top);
-    this.coinsText = this.add.text(86, 8, 'ЗОЛОТО 50', this.hudStyle(14, '#f3cf79')).setDepth(12);
-    this.add.text(268, 8, 'ЖИЗНИ', this.hudStyle(10, '#91e0b4')).setDepth(12);
+
+    this.add.rectangle(270, top / 2, 132, 42, HUD_COLORS.wood)
+      .setStrokeStyle(1, HUD_COLORS.trim).setDepth(11);
+    this.add.circle(225, top / 2, 9, 0xdca859).setStrokeStyle(2, 0xf7d991).setDepth(12);
+    this.add.circle(225, top / 2, 4, 0xaa763b).setDepth(13);
+    this.add.text(245, 11, 'ЗОЛОТО', this.hudStyle(10, HUD_COLORS.goldText)).setDepth(12);
+    this.coinsText = this.add.text(245, 24, String(this.coins), this.hudStyle(18, HUD_COLORS.lightText)).setDepth(12);
+
+    this.add.rectangle(453, top / 2, 204, 42, HUD_COLORS.slate)
+      .setStrokeStyle(1, HUD_COLORS.trim).setDepth(11);
+    this.add.text(livesBar.x, 12, 'БАЗА', this.hudStyle(12, '#c6efd4')).setDepth(12);
     this.baseLivesBar = this.add.graphics().setDepth(12);
-    this.baseText = this.add.text(lives.x + lives.width + 8, 26, '100', this.hudStyle(13, '#f4fff8')).setDepth(12);
-    this.waveText = this.add.text(500, 8, 'ВОЛНА 00', this.hudStyle(16, '#fff6df')).setDepth(12);
-    this.phaseText = this.add.text(500, 32, 'ФАЗА 1', this.hudStyle(11, '#f3cf79')).setDepth(12);
+    this.baseText = this.add.text(livesBar.x + livesBar.width, 11, String(this.baseHealth), this.hudStyle(14, HUD_COLORS.lightText))
+      .setOrigin(1, 0).setDepth(12);
 
-    const shopButton = this.add.rectangle(700, top / 2, 92, 32, 0x3a2a14)
-      .setStrokeStyle(2, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(12);
-    shopButton.on('pointerdown', () => this.toggleShop());
-    this.add.text(700, top / 2, 'ЛАВКА', this.hudStyle(12, '#f3cf79')).setOrigin(0.5).setDepth(13);
+    this.add.rectangle(616, top / 2, 100, 42, HUD_COLORS.wood)
+      .setStrokeStyle(1, HUD_COLORS.trim).setDepth(11);
+    this.waveText = this.add.text(616, 10, 'ВОЛНА 00', this.hudStyle(13, HUD_COLORS.lightText))
+      .setOrigin(0.5, 0).setDepth(12);
+    this.phaseText = this.add.text(616, 31, 'ФАЗА 1', this.hudStyle(10, HUD_COLORS.goldText))
+      .setOrigin(0.5, 0).setDepth(12);
 
-    const pause = this.add.rectangle(888, top / 2, 86, 32, 0x2a2118)
-      .setStrokeStyle(2, 0xc4a574).setInteractive({ useHandCursor: true }).setDepth(12);
-    pause.on('pointerdown', () => this.togglePause());
-    this.add.text(888, top / 2, 'ПАУЗА', this.hudStyle(11, '#f4e7cf')).setOrigin(0.5).setDepth(13);
+    this.addHudButton(740, top / 2, 118, 42, 'ЛАВКА', HUD_COLORS.wood, () => this.toggleShop());
+    this.addHudButton(885, top / 2, 118, 42, 'ПАУЗА', HUD_COLORS.slate, () => this.togglePause());
 
     this.statusText = this.add.text(16, top + 8, 'Кликни площадку и поставь башню.', {
-      fontFamily: 'Trebuchet MS, sans-serif', fontSize: '13px', color: '#f4e7cf',
-      backgroundColor: '#1a120e',
-      padding: { x: 6, y: 3 },
+      ...this.hudStyle(13, HUD_COLORS.lightText),
+      backgroundColor: '#222b24',
+      padding: { x: 8, y: 5 },
       wordWrap: { width: 560 },
     }).setDepth(12);
     this.createShop(width, height);
 
-    this.add.rectangle(waveButton.x, waveButton.y, waveButton.width, waveButton.height, 0x8a3d32)
-      .setStrokeStyle(3, 0xf3cf79).setInteractive({ useHandCursor: true }).setDepth(20)
-      .on('pointerdown', () => this.callNextWaveEarly());
-    this.add.text(waveButton.x, waveButton.y, 'ВЫЗВАТЬ ВОЛНУ', this.hudStyle(14, '#fff0d9')).setOrigin(0.5).setDepth(21);
+    this.addHudButton(waveButton.x, waveButton.y, waveButton.width, waveButton.height,
+      'ВЫЗВАТЬ ВОЛНУ', 0x713c2a, () => this.callNextWaveEarly(), 20);
     this.upcomingText = this.add.text(waveButton.x, waveButton.y - waveButton.height / 2 - 5, '', {
-      fontFamily: 'Trebuchet MS, sans-serif', fontSize: '10px', fontStyle: 'bold', color: '#f8e7b0',
-      align: 'center', wordWrap: { width: waveButton.width + 20 },
+      ...this.hudStyle(11, HUD_COLORS.lightText),
+      backgroundColor: '#222b24',
+      padding: { x: 7, y: 4 },
+      align: 'center',
+      wordWrap: { width: waveButton.width - 16 },
     }).setOrigin(0.5, 1).setDepth(21);
     this.drawBaseLives();
   }
 
+  private addHudButton(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    label: string,
+    color: number,
+    action: () => void,
+    depth = 12,
+  ): void {
+    const button = this.add.rectangle(x, y, width, height, color)
+      .setStrokeStyle(2, HUD_COLORS.brass).setDepth(depth).setInteractive({ useHandCursor: true });
+    button.on('pointerover', () => button.setStrokeStyle(2, 0xf5cf79));
+    button.on('pointerout', () => button.setStrokeStyle(2, HUD_COLORS.brass));
+    button.on('pointerdown', action);
+    this.add.text(x, y, label, this.hudStyle(13, HUD_COLORS.lightText)).setOrigin(0.5).setDepth(depth + 1);
+  }
+
   private createPortrait(top: number): void {
-    const button = this.add.rectangle(36, top / 2, 48, 40, 0x2a2118)
-      .setStrokeStyle(2, 0xf3cf79)
-      .setInteractive({ useHandCursor: true })
-      .setDepth(12);
+    const button = this.add.rectangle(105, top / 2, 176, 42, HUD_COLORS.slate)
+      .setStrokeStyle(2, HUD_COLORS.brass).setDepth(12).setInteractive({ useHandCursor: true });
     button.on('pointerdown', () => this.usePulse());
-    this.portrait = this.add.image(36, top / 2, 'hero').setScale(0.55).setDepth(13);
-    this.portraitHealth = this.add.text(66, top / 2 - 8, String(GAMEPLAY_CONFIG.player.maxHealth), this.hudStyle(11, '#ffb4a2'))
-      .setOrigin(0, 0.5)
+    this.add.circle(43, top / 2, 16, HUD_COLORS.ink).setStrokeStyle(1, HUD_COLORS.trim).setDepth(13);
+    this.portrait = this.add.image(43, top / 2, 'hero').setScale(0.61).setDepth(14);
+    this.portraitHealth = this.add.text(68, 11, `ГЕРОЙ ${this.playerHealth}`, this.hudStyle(13, HUD_COLORS.lightText))
       .setDepth(14);
-    this.portraitCooldown = this.add.text(66, top / 2 + 10, 'Q', this.hudStyle(10, '#d5fff3')).setOrigin(0, 0.5).setDepth(14);
+    this.portraitCooldown = this.add.text(68, 30, 'ЭМИ · ГОТОВ', this.hudStyle(10, '#bce6cd')).setDepth(14);
   }
 
   private drawBaseLives(): void {
@@ -427,8 +475,8 @@ export class DefenseScene extends Phaser.Scene {
     const height = this.towerKinds().length * menu.rowHeight + menu.pad;
     const anchor = this.menuAnchor(slot.x, slot.y, menu.width, height);
     const container = this.add.container(anchor.x, anchor.y).setDepth(30);
-    container.add(this.add.rectangle(menu.width / 2, height / 2, menu.width, height, 0x182428)
-      .setStrokeStyle(1, 0x8fbf9a)
+    container.add(this.add.rectangle(menu.width / 2, height / 2, menu.width, height, HUD_COLORS.ink)
+      .setStrokeStyle(2, HUD_COLORS.brass)
       .setInteractive());
     this.towerKinds().forEach((kind, index) => container.add(this.slotMenuRow(slot, kind, index)));
     this.slotMenu = container;
@@ -440,14 +488,14 @@ export class DefenseScene extends Phaser.Scene {
     const spec = GAMEPLAY_CONFIG.tower[kind];
     const y = menu.pad + menu.rowHeight / 2 + index * menu.rowHeight;
     const row = this.add.container(0, 0);
-    const button = this.add.rectangle(menu.width / 2, y, menu.width - 12, menu.rowHeight - 4, 0x263b38)
+    const button = this.add.rectangle(menu.width / 2, y, menu.width - 12, menu.rowHeight - 4, HUD_COLORS.wood)
       .setStrokeStyle(2, spec.color)
       .setInteractive({ useHandCursor: true });
     button.on('pointerdown', () => this.buildTower(slot, kind));
     row.add([
       button,
       this.add.image(24, y, `tower-${kind}`).setScale(0.42),
-      this.add.text(46, y, `${spec.shortLabel} ${spec.cost}`, this.hudStyle(11, '#d9e8dc')).setOrigin(0, 0.5),
+      this.add.text(46, y, `${spec.shortLabel} ${spec.cost}`, this.hudStyle(12, HUD_COLORS.lightText)).setOrigin(0, 0.5),
     ]);
     return row;
   }
@@ -459,12 +507,12 @@ export class DefenseScene extends Phaser.Scene {
     const card = GAMEPLAY_CONFIG.hud.towerCard;
     const anchor = this.menuAnchor(tower.x, tower.y, card.width, card.height);
     const container = this.add.container(anchor.x, anchor.y).setDepth(30);
-    container.add(this.add.rectangle(card.width / 2, card.height / 2, card.width, card.height, 0x182428)
+    container.add(this.add.rectangle(card.width / 2, card.height / 2, card.width, card.height, HUD_COLORS.ink)
       .setStrokeStyle(1, GAMEPLAY_CONFIG.tower[tower.kind].color)
       .setInteractive());
     this.cardInfo = this.add.text(card.width / 2, 18, '', this.hudStyle(11, '#f4f5dd')).setOrigin(0.5);
-    const upgrade = this.add.rectangle(card.width / 2, 46, card.width - 16, 26, 0x263b38)
-      .setStrokeStyle(1, 0x8fbf9a)
+    const upgrade = this.add.rectangle(card.width / 2, 46, card.width - 16, 26, HUD_COLORS.slate)
+      .setStrokeStyle(1, HUD_COLORS.brass)
       .setInteractive({ useHandCursor: true });
     this.cardUpgradeLabel = this.add.text(card.width / 2, 46, '', this.hudStyle(10, '#d9e8dc')).setOrigin(0.5);
     const sell = this.add.rectangle(card.width / 2, 74, card.width - 16, 24, 0x3a2a28)
@@ -613,7 +661,13 @@ export class DefenseScene extends Phaser.Scene {
   }
 
   private createActors(): void {
+    this.heroShadow = this.add.ellipse(this.playerX, this.playerY + 13, 29, 13, 0x101c16, 0.76)
+      .setStrokeStyle(1, 0xe0cf91, 0.8).setDepth(6);
     this.player = this.add.image(this.playerX, this.playerY, 'hero').setDepth(7);
+    this.heroHealthBar = this.add.graphics().setDepth(8);
+    const outer = this.add.ellipse(0, 0, 28, 17, 0x141c19, 0.45).setStrokeStyle(2, 0xf6d788);
+    const center = this.add.circle(0, 0, 3, 0xf6d788);
+    this.moveMarker = this.add.container(0, 0, [outer, center]).setDepth(3).setVisible(false);
     this.handFlash = this.add.circle(0, 0, GAMEPLAY_CONFIG.tutorial.handLift / 3, 0xfff6c4, 0).setDepth(24);
     this.hand = this.add.image(0, 0, 'hand').setDepth(25).setVisible(false);
   }
@@ -698,6 +752,14 @@ export class DefenseScene extends Phaser.Scene {
   private createInput(): void {
     if (!this.input.keyboard) throw new Error('Keyboard input is unavailable.');
     this.keys = this.input.keyboard.addKeys({
+      left: Phaser.Input.Keyboard.KeyCodes.LEFT,
+      right: Phaser.Input.Keyboard.KeyCodes.RIGHT,
+      up: Phaser.Input.Keyboard.KeyCodes.UP,
+      down: Phaser.Input.Keyboard.KeyCodes.DOWN,
+      a: Phaser.Input.Keyboard.KeyCodes.A,
+      d: Phaser.Input.Keyboard.KeyCodes.D,
+      w: Phaser.Input.Keyboard.KeyCodes.W,
+      s: Phaser.Input.Keyboard.KeyCodes.S,
       q: Phaser.Input.Keyboard.KeyCodes.Q,
       p: Phaser.Input.Keyboard.KeyCodes.P,
       escape: Phaser.Input.Keyboard.KeyCodes.ESC,
@@ -705,8 +767,10 @@ export class DefenseScene extends Phaser.Scene {
       r: Phaser.Input.Keyboard.KeyCodes.R,
     }) as Keys;
 
-    this.input.on(Phaser.Input.Events.POINTER_DOWN, (_pointer: Phaser.Input.Pointer, currentlyOver: Phaser.GameObjects.GameObject[]) => {
-      if (this.mode !== 'playing' || currentlyOver.length > 0) return;
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer, currentlyOver: Phaser.GameObjects.GameObject[]) => {
+      if (this.mode !== 'playing' || pointer.button !== 0 || currentlyOver.length > 0) return;
+      if (pointer.y < GAMEPLAY_CONFIG.player.bounds.top) return;
+      this.moveTarget = this.arenaPoint(pointer.x, pointer.y);
       this.closeSlotMenu();
       this.closeTowerCard();
       this.selectedTower = null;
@@ -731,11 +795,11 @@ export class DefenseScene extends Phaser.Scene {
       GAMEPLAY_CONFIG.scene.height / 2,
       630,
       380,
-      0x142126,
+      HUD_COLORS.slate,
     )
-      .setStrokeStyle(2, 0x4ad8b8);
+      .setStrokeStyle(3, HUD_COLORS.brass);
     const title = this.add.text(GAMEPLAY_CONFIG.scene.width / 2, 212, 'LAST LINE', {
-      fontFamily: 'Trebuchet MS, sans-serif', fontSize: '42px', fontStyle: 'bold', color: '#c3ffdf',
+      fontFamily: 'Georgia, serif', fontSize: '48px', fontStyle: 'bold', color: HUD_COLORS.lightText,
     }).setOrigin(0.5);
     const pitch = this.add.text(GAMEPLAY_CONFIG.scene.width / 2, 282,
       'Сдержи колонну на пути к базе.\nСтрой оборону, усиливай башни и лично вступай в бой.', {
@@ -743,8 +807,8 @@ export class DefenseScene extends Phaser.Scene {
         align: 'center', lineSpacing: 9,
       }).setOrigin(0.5);
     const controls = this.add.text(GAMEPLAY_CONFIG.scene.width / 2, 350,
-      'Кликни площадку — стройка   •   ВЫЗВАТЬ ВОЛНУ — атака   •   Портрет — ЭМИ   •   Герой стоит у базы', {
-        fontFamily: 'Trebuchet MS, sans-serif', fontSize: '12px', color: '#91aaa0',
+      'WASD, стрелки или нажатие на поле — ходьба\nПлощадка «+» — стройка   ·   Портрет или Q — ЭМИ', {
+        fontFamily: 'Trebuchet MS, sans-serif', fontSize: '15px', color: '#eadbbd', align: 'center', lineSpacing: 8,
       }).setOrigin(0.5);
     this.modal.add([overlay, panel, title, pitch, controls]);
     this.addButton(
@@ -820,9 +884,10 @@ export class DefenseScene extends Phaser.Scene {
     this.charmActive = false;
     this.refreshShopLabels();
     this.placeHero();
-    this.player.setPosition(this.playerX, this.playerY).setVisible(true).clearTint().setRotation(0).setFlipX(false);
-    this.statusText.setText('Герой стоит у базы. Кликни площадку, чтобы строить.');
+    this.player.setVisible(true).clearTint().setRotation(0).setFlipX(false);
+    this.updateHeroPosition();
     this.launchWave();
+    this.statusText.setText('Нажми на поле, чтобы идти. Площадка «+» открывает стройку.');
     this.refreshHud();
   }
 
@@ -844,6 +909,7 @@ export class DefenseScene extends Phaser.Scene {
     this.projectiles = [];
     this.spawnQueue = [];
     this.remainingByWave.clear();
+    this.clearMoveTarget();
     this.selectedTower = null;
     this.slots.forEach((slot) => {
       slot.tower = null;
@@ -873,18 +939,78 @@ export class DefenseScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.keys.q)) this.usePulse();
   }
 
-  private placeHero(): void {
-    const offset = GAMEPLAY_CONFIG.player.standOffset;
-    this.playerX = this.basePoint.x + offset.x;
-    this.playerY = this.basePoint.y + offset.y;
+  private arenaPoint(x: number, y: number): Point {
+    const { bounds } = GAMEPLAY_CONFIG.player;
+    const { width, height } = GAMEPLAY_CONFIG.scene;
+    return {
+      x: Phaser.Math.Clamp(x, bounds.left, width - bounds.right),
+      y: Phaser.Math.Clamp(y, bounds.top, height - bounds.bottom),
+    };
   }
 
-  private holdHero(): void {
-    this.player.setPosition(this.playerX, this.playerY).setRotation(0);
+  private placeHero(): void {
+    this.walkDistance = 0;
+    const offset = GAMEPLAY_CONFIG.player.standOffset;
+    const point = this.arenaPoint(this.basePoint.x + offset.x, this.basePoint.y + offset.y);
+    this.playerX = point.x;
+    this.playerY = point.y;
+  }
+
+  private moveHero(seconds: number): void {
+    const keys = this.keys;
+    let dx = Number(keys.right.isDown || keys.d.isDown) - Number(keys.left.isDown || keys.a.isDown);
+    let dy = Number(keys.down.isDown || keys.s.isDown) - Number(keys.up.isDown || keys.w.isDown);
+    let step = GAMEPLAY_CONFIG.player.speed * seconds;
+    if (dx !== 0 || dy !== 0) {
+      this.clearMoveTarget();
+    } else if (this.moveTarget) {
+      dx = this.moveTarget.x - this.playerX;
+      dy = this.moveTarget.y - this.playerY;
+      step = Math.min(step, Math.hypot(dx, dy));
+      this.moveMarker.setPosition(this.moveTarget.x, this.moveTarget.y).setVisible(true);
+    }
+
+    const distance = Math.hypot(dx, dy);
+    let moved = 0;
+    if (distance > 0) {
+      const point = this.arenaPoint(this.playerX + dx * step / distance, this.playerY + dy * step / distance);
+      moved = Math.hypot(point.x - this.playerX, point.y - this.playerY);
+      this.playerX = point.x;
+      this.playerY = point.y;
+      if (dx !== 0) this.player.setFlipX(dx < 0);
+    }
+    if (this.moveTarget && distance <= step) this.clearMoveTarget();
+
+    const { stride, lift } = GAMEPLAY_CONFIG.player.walk;
+    this.walkDistance = moved > 0 ? (this.walkDistance + moved) % stride : 0;
+    this.updateHeroPosition(Math.sin(this.walkDistance / stride * Math.PI) * lift);
+  }
+
+  private clearMoveTarget(): void {
+    this.moveTarget = null;
+    this.moveMarker.setVisible(false);
+  }
+
+  private updateHeroPosition(lift = 0): void {
+    this.player.setPosition(this.playerX, this.playerY - lift);
+    this.heroShadow.setPosition(this.playerX, this.playerY + 13);
+  }
+
+  private updateHeroCombat(): void {
     const target = this.findClosestEnemy(this.playerX, this.playerY, GAMEPLAY_CONFIG.player.targetRange);
     if (target) this.player.setFlipX(target.body.x < this.playerX);
     if (target && this.playerFireCooldown <= 0) this.fireHeroShot(target);
     if (this.invulnerableTimer <= 0) this.player.clearTint();
+  }
+
+  private drawHeroHealth(): void {
+    this.heroHealthBar.clear();
+    if (this.playerHealth === GAMEPLAY_CONFIG.player.maxHealth) return;
+    const ratio = this.playerHealth / GAMEPLAY_CONFIG.player.maxHealth;
+    this.heroHealthBar.fillStyle(HUD_COLORS.ink, 1);
+    this.heroHealthBar.fillRect(this.playerX - 17, this.playerY - 27, 34, 6);
+    this.heroHealthBar.fillStyle(ratio > 0.35 ? 0x96d59e : 0xf07864, 1);
+    this.heroHealthBar.fillRect(this.playerX - 16, this.playerY - 26, 32 * ratio, 4);
   }
 
   private findClosestEnemy(x: number, y: number, range: number): Enemy | null {
@@ -1798,6 +1924,7 @@ export class DefenseScene extends Phaser.Scene {
     this.closeSlotMenu();
     this.closeTowerCard();
     this.mode = 'gameover';
+    this.clearMoveTarget();
     const newRecord = this.wave > this.bestWave;
     this.bestWave = Math.max(this.bestWave, this.wave);
     this.saveBestWave(this.bestWave);
@@ -1843,12 +1970,13 @@ export class DefenseScene extends Phaser.Scene {
   private updateHud(): void {
     this.waveText.setText(`ВОЛНА ${String(this.wave).padStart(2, '0')}`);
     this.baseText.setText(String(this.baseHealth));
-    this.coinsText.setText(`ЗОЛОТО ${this.coins}`);
+    this.coinsText.setText(String(this.coins));
     this.phaseText.setText(this.phase === 2 ? 'ФАЗА 2' : 'ФАЗА 1');
     this.upcomingText.setText(this.upcomingLabel());
     this.drawBaseLives();
-    this.portraitHealth.setText(String(this.playerHealth));
-    this.portraitCooldown.setText(this.pulseCooldown > 0 ? `Q ${this.pulseCooldown.toFixed(0)}` : 'Q');
+    this.drawHeroHealth();
+    this.portraitHealth.setText(`ГЕРОЙ ${this.playerHealth}`);
+    this.portraitCooldown.setText(this.pulseCooldown > 0 ? `ЭМИ · ${Math.ceil(this.pulseCooldown)} С` : 'ЭМИ · ГОТОВ');
     this.portrait.setAlpha(this.mode === 'playing' && this.pulseCooldown <= 0 ? 1 : 0.55);
     this.refreshUpgradeButton();
   }

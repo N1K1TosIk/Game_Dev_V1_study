@@ -20,26 +20,30 @@ body,
 
 body {
   overflow: hidden;
-  background-color: #080e12;
-  background-image: linear-gradient(rgb(69 112 102 / 8%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(69 112 102 / 8%) 1px, transparent 1px);
-  background-size: 32px 32px;
+  background: radial-gradient(ellipse at 50% 36%, #30392c 0%, #1b241e 54%, #101713 100%);
 }
 
 #app {
   display: grid;
   place-items: center;
-  padding: 16px;
+  --arena-inset: 16px;
+  padding: var(--arena-inset);
 }
 
 #game {
-  width: min(100%, 960px, calc((100dvh - 32px) * 1.5));
+  width: min(100%, 960px, calc((100dvh - 2 * var(--arena-inset)) * 1.5));
   aspect-ratio: 3 / 2;
-  max-height: calc(100dvh - 32px);
-  border-radius: 8px;
+  max-height: calc(100dvh - 2 * var(--arena-inset));
+  border-radius: 5px;
   overflow: hidden;
   background: #101a21;
-  box-shadow: 0 20px 80px rgb(0 0 0 / 48%), 0 0 0 1px rgb(137 194 175 / 18%);
+  box-shadow: 0 20px 65px rgb(0 0 0 / 55%), 0 0 0 1px #a78850, 0 0 0 4px #171d18;
+}
+
+@media (max-width: 640px), (max-height: 520px) {
+  #app {
+    --arena-inset: 8px;
+  }
 }
 
 canvas {
