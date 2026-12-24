@@ -138,6 +138,7 @@ export class DefenseScene extends Phaser.Scene {
   private selectedTowerKind: TowerKind = 'cannon';
   private slotMenu: Phaser.GameObjects.Container | null = null;
   private slotMenuTarget: BuildSlot | null = null;
+  private slotPrices = new Map<TowerKind, Phaser.GameObjects.Text>();
   private towerCard: Phaser.GameObjects.Container | null = null;
   private cardTower: Tower | null = null;
   private cardInfo: Phaser.GameObjects.Text | null = null;
@@ -154,6 +155,7 @@ export class DefenseScene extends Phaser.Scene {
   private handWaved = false;
   private baseLivesBar!: Phaser.GameObjects.Graphics;
   private upcomingText!: Phaser.GameObjects.Text;
+  private waveButtonLabel!: Phaser.GameObjects.Text;
 
   private wave = 0;
   private baseHealth: number = GAMEPLAY_CONFIG.base.maxHealth;
@@ -382,8 +384,8 @@ export class DefenseScene extends Phaser.Scene {
     }).setDepth(12);
     this.createShop(width, height);
 
-    this.addHudButton(waveButton.x, waveButton.y, waveButton.width, waveButton.height,
-      'ВЫЗВАТЬ ВОЛНУ', 0x713c2a, () => this.callNextWaveEarly(), 20);
+    this.waveButtonLabel = this.addHudButton(waveButton.x, waveButton.y, waveButton.width, waveButton.height,
+      'СЛЕДУЮЩАЯ ВОЛНА', 0x713c2a, () => this.callNextWaveEarly(), 20);
     this.upcomingText = this.add.text(waveButton.x, waveButton.y - waveButton.height / 2 - 5, '', {
       ...this.hudStyle(11, HUD_COLORS.lightText),
       backgroundColor: '#222b24',
@@ -403,13 +405,13 @@ export class DefenseScene extends Phaser.Scene {
     color: number,
     action: () => void,
     depth = 12,
-  ): void {
+  ): Phaser.GameObjects.Text {
     const button = this.add.rectangle(x, y, width, height, color)
       .setStrokeStyle(2, HUD_COLORS.brass).setDepth(depth).setInteractive({ useHandCursor: true });
     button.on('pointerover', () => button.setStrokeStyle(2, 0xf5cf79));
     button.on('pointerout', () => button.setStrokeStyle(2, HUD_COLORS.brass));
     button.on('pointerdown', action);
-    this.add.text(x, y, label, this.hudStyle(13, HUD_COLORS.lightText)).setOrigin(0.5).setDepth(depth + 1);
+    return this.add.text(x, y, label, this.hudStyle(13, HUD_COLORS.lightText)).setOrigin(0.5).setDepth(depth + 1);
   }
 
   private createPortrait(top: number): void {
@@ -456,6 +458,7 @@ export class DefenseScene extends Phaser.Scene {
     this.slotMenu?.destroy(true);
     this.slotMenu = null;
     this.slotMenuTarget = null;
+    this.slotPrices.clear();
   }
 
   private closeTowerCard(): void {
@@ -481,6 +484,7 @@ export class DefenseScene extends Phaser.Scene {
     this.towerKinds().forEach((kind, index) => container.add(this.slotMenuRow(slot, kind, index)));
     this.slotMenu = container;
     this.slotMenuTarget = slot;
+    this.refreshSlotPrices();
   }
 
   private slotMenuRow(slot: BuildSlot, kind: TowerKind, index: number): Phaser.GameObjects.Container {
@@ -492,12 +496,23 @@ export class DefenseScene extends Phaser.Scene {
       .setStrokeStyle(2, spec.color)
       .setInteractive({ useHandCursor: true });
     button.on('pointerdown', () => this.buildTower(slot, kind));
+    const price = this.add.text(menu.width - 18, y, String(spec.cost), this.hudStyle(13, HUD_COLORS.goldText))
+      .setOrigin(1, 0.5);
+    this.slotPrices.set(kind, price);
     row.add([
       button,
       this.add.image(24, y, `tower-${kind}`).setScale(0.42),
-      this.add.text(46, y, `${spec.shortLabel} ${spec.cost}`, this.hudStyle(12, HUD_COLORS.lightText)).setOrigin(0, 0.5),
+      this.add.text(46, y, spec.shortLabel, this.hudStyle(12, HUD_COLORS.lightText)).setOrigin(0, 0.5),
+      price,
     ]);
     return row;
+  }
+
+  private refreshSlotPrices(): void {
+    this.slotPrices.forEach((label, kind) => {
+      const affordable = this.coins >= GAMEPLAY_CONFIG.tower[kind].cost;
+      label.setColor(affordable ? HUD_COLORS.goldText : '#ffae92');
+    });
   }
 
   private openTowerCard(tower: Tower): void {
@@ -530,7 +545,11 @@ export class DefenseScene extends Phaser.Scene {
   private fillTowerCard(tower: Tower): void {
     this.cardInfo?.setText(`УР. ${tower.level}  ·  РАДИУС ${Math.round(this.towerRange(tower))}`);
     const maxed = tower.level >= GAMEPLAY_CONFIG.tower.upgradeMaximumLevel;
-    this.cardUpgradeLabel?.setText(maxed ? 'МАКС.' : `УЛУЧШИТЬ ${this.towerUpgradeCost(tower)}`);
+    const cost = this.towerUpgradeCost(tower);
+    const missing = cost - this.coins;
+    const upgradeLabel = maxed ? 'МАКС. УРОВЕНЬ'
+      : missing > 0 ? `НЕ ХВАТАЕТ ${missing} ЗОЛОТА` : `УЛУЧШИТЬ ${cost}`;
+    this.cardUpgradeLabel?.setText(upgradeLabel).setColor(!maxed && missing > 0 ? '#ffae92' : HUD_COLORS.lightText);
     this.cardSellLabel?.setText(`ПРОДАТЬ ${this.towerSellRefund(tower)}`);
   }
 
@@ -674,10 +693,11 @@ export class DefenseScene extends Phaser.Scene {
 
   private handTarget(): Point | null {
     if (!this.handBuilt) {
+      if (this.slotMenu) return null;
       const slot = this.slots.find((item) => item.tower === null);
       return slot ? { x: slot.x, y: slot.y } : null;
     }
-    if (this.handWaved) return null;
+    if (this.handWaved || !this.fieldClear || this.waitingForPhaseTwo || this.towerCard || this.shopOpen) return null;
     const button = GAMEPLAY_CONFIG.hud.waveButton;
     return { x: button.x, y: button.y };
   }
@@ -887,7 +907,7 @@ export class DefenseScene extends Phaser.Scene {
     this.player.setVisible(true).clearTint().setRotation(0).setFlipX(false);
     this.updateHeroPosition();
     this.launchWave();
-    this.statusText.setText('Нажми на поле, чтобы идти. Площадка «+» открывает стройку.');
+    this.statusText.setText('Построй первую башню на площадке «+». Нажми на поле, чтобы вести героя.');
     this.refreshHud();
   }
 
@@ -1523,7 +1543,7 @@ export class DefenseScene extends Phaser.Scene {
       return;
     }
     if (this.enemies.length > 0) return;
-    if (this.phase === 1 && this.wave === GAMEPLAY_CONFIG.phaseTwo.startsAfterWave) {
+    if (this.waitingForPhaseTwo) {
       this.beginPhaseTwoTransition();
       return;
     }
@@ -1593,11 +1613,18 @@ export class DefenseScene extends Phaser.Scene {
     }
   }
 
+  private get fieldClear(): boolean {
+    return this.spawnQueue.length === 0 && this.enemies.length === 0;
+  }
+
+  private get waitingForPhaseTwo(): boolean {
+    return this.phase === 1 && this.wave === GAMEPLAY_CONFIG.phaseTwo.startsAfterWave;
+  }
+
   private callNextWaveEarly(): void {
     if (this.mode !== 'playing') return;
-    const fieldClear = this.spawnQueue.length === 0 && this.enemies.length === 0;
-    if (this.phase === 1 && this.wave === GAMEPLAY_CONFIG.phaseTwo.startsAfterWave) {
-      if (!fieldClear) {
+    if (this.waitingForPhaseTwo) {
+      if (!this.fieldClear) {
         this.statusText.setText('СНАЧАЛА ЗАКОНЧИ ВОЛНУ — ДАЛЬШЕ ФАЗА 2');
         return;
       }
@@ -1605,14 +1632,13 @@ export class DefenseScene extends Phaser.Scene {
       this.rememberHandWaved();
       return;
     }
-    this.launchWave(!fieldClear);
+    this.launchWave(!this.fieldClear);
     this.rememberHandWaved();
     this.refreshHud();
   }
 
   private upcomingLabel(): string {
-    const waitingForPhase = this.phase === 1 && this.wave === GAMEPLAY_CONFIG.phaseTwo.startsAfterWave;
-    if (waitingForPhase) return 'ФАЗА 2';
+    if (this.waitingForPhaseTwo) return 'ФАЗА 2';
     return this.compositionText(this.wave + 1);
   }
 
@@ -1717,7 +1743,7 @@ export class DefenseScene extends Phaser.Scene {
     if (this.mode !== 'playing' || slot.tower) return;
     const spec = GAMEPLAY_CONFIG.tower[kind];
     if (this.coins < spec.cost) {
-      this.statusText.setText(`НУЖНО ${spec.cost} МОНЕТ ДЛЯ ${spec.name.toUpperCase()}`);
+      this.statusText.setText(`НЕ ХВАТАЕТ ${spec.cost - this.coins} ЗОЛОТА ДЛЯ ПОСТРОЙКИ`);
       return;
     }
     this.coins -= spec.cost;
@@ -1729,8 +1755,8 @@ export class DefenseScene extends Phaser.Scene {
       cost: spec.cost,
     });
     this.closeSlotMenu();
-    this.statusText.setText(`${spec.name.toUpperCase()} УСТАНОВЛЕНА · УР. 1`);
     this.openTowerCard(tower);
+    this.statusText.setText(`${spec.name.toUpperCase()} УСТАНОВЛЕНА · УР. 1`);
     this.refreshHud();
   }
 
@@ -1774,7 +1800,7 @@ export class DefenseScene extends Phaser.Scene {
     this.selectedTower = tower;
     this.showTowerRange(tower);
     this.refreshUpgradeButton();
-    this.statusText.setText(`БАШНЯ УР. ${tower.level} — МОЖНО УЛУЧШИТЬ`);
+    this.statusText.setText(`${GAMEPLAY_CONFIG.tower[tower.kind].name.toUpperCase()} · УР. ${tower.level}`);
   }
 
   private showTowerRange(selected: Tower | null): void {
@@ -1790,7 +1816,7 @@ export class DefenseScene extends Phaser.Scene {
     }
     const cost = this.towerUpgradeCost(tower);
     if (this.coins < cost) {
-      this.statusText.setText(`НУЖНО ${cost} МОНЕТ ДЛЯ ПРОКАЧКИ`);
+      this.statusText.setText(`НЕ ХВАТАЕТ ${cost - this.coins} ЗОЛОТА ДЛЯ УЛУЧШЕНИЯ`);
       return;
     }
     this.coins -= cost;
@@ -1973,8 +1999,12 @@ export class DefenseScene extends Phaser.Scene {
     this.coinsText.setText(String(this.coins));
     this.phaseText.setText(this.phase === 2 ? 'ФАЗА 2' : 'ФАЗА 1');
     this.upcomingText.setText(this.upcomingLabel());
+    const waveLabel = this.waitingForPhaseTwo ? 'ФАЗА 2 ПОСЛЕ ВОЛНЫ'
+      : this.fieldClear ? 'СЛЕДУЮЩАЯ ВОЛНА' : 'ДОСРОЧНАЯ ВОЛНА';
+    this.waveButtonLabel.setText(waveLabel).setColor(this.waitingForPhaseTwo ? '#d6c3ab' : HUD_COLORS.lightText);
     this.drawBaseLives();
     this.drawHeroHealth();
+    this.refreshSlotPrices();
     this.portraitHealth.setText(`ГЕРОЙ ${this.playerHealth}`);
     this.portraitCooldown.setText(this.pulseCooldown > 0 ? `ЭМИ · ${Math.ceil(this.pulseCooldown)} С` : 'ЭМИ · ГОТОВ');
     this.portrait.setAlpha(this.mode === 'playing' && this.pulseCooldown <= 0 ? 1 : 0.55);
