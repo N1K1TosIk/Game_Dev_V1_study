@@ -208,6 +208,10 @@ export class DefenseScene extends Phaser.Scene {
     this.readCombatKeys();
     this.holdHero();
     this.updateEnemies(seconds);
+    if (this.mode !== 'playing') {
+      this.updateHud();
+      return;
+    }
     this.updateTowerFire(seconds);
     this.updateProjectiles(seconds);
     this.updateWave(seconds);
@@ -951,7 +955,10 @@ export class DefenseScene extends Phaser.Scene {
             : GAMEPLAY_CONFIG.base.breachDamage;
         this.baseHealth = Math.max(0, this.baseHealth - breachDamage);
         this.statusText.setText('ПРОРЫВ К БАЗЕ!');
-        if (this.baseHealth <= 0) this.endGame('База разрушена');
+        if (this.baseHealth <= 0) {
+          this.endGame('База разрушена');
+          return;
+        }
         continue;
       }
 
@@ -965,7 +972,10 @@ export class DefenseScene extends Phaser.Scene {
         this.invulnerableTimer = GAMEPLAY_CONFIG.player.invulnerabilityDuration;
         this.player.setTint(0xff776f);
         this.statusText.setText('ГЕРОЙ ПОЛУЧИЛ УРОН!');
-        if (this.playerHealth <= 0) this.endGame('Герой повержен');
+        if (this.playerHealth <= 0) {
+          this.endGame('Герой повержен');
+          return;
+        }
       }
     }
     this.resolveCrowd();
